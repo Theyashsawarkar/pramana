@@ -39,7 +39,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Polkit", "1.0")
 gi.require_version("PolkitAgent", "1.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Polkit, PolkitAgent  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Polkit, PolkitAgent
 
 VERSION = "0.3.0"
 APP_ID = "io.github.theyashsawarkar.Pramana"
@@ -287,17 +287,67 @@ class PromptWindow(Adw.ApplicationWindow):
             self.remote = None
 
 
-class Agent(PolkitAgent.Listener):
-    """polkit calls initiate_authentication for each request in this session."""
+AGENT_XML = """<node><interface name="org.freedesktop.PolicyKit1.AuthenticationAgent">
+  <method name="BeginAuthentication">
+    <arg type="s" name="action_id" direction="in"/><arg type="s" name="message" direction="in"/>
+    <arg type="s" name="icon_name" direction="in"/><arg type="a{ss}" name="details" direction="in"/>
+    <arg type="s" name="cookie" direction="in"/><arg type="a(sa{sv})" name="identities" direction="in"/>
+  </method>
+  <method name="CancelAuthentication"><arg type="s" name="cookie" direction="in"/></method>
+</interface></node>"""
+
+
+def identity_of(kind, props):
+    """polkit's (kind, details) for whom you may authenticate as: a user or a group."""
+    if kind == "unix-user" and "uid" in props:
+        return Polkit.UnixUser.new(int(props["uid"]))
+    if kind == "unix-group" and "gid" in props:
+        return Polkit.UnixGroup.new(int(props["gid"]))
+    return None
+
+
+class Agent:
+    """The session's polkit agent, on the system bus (polkit's own D-Bus
+    interface, BeginAuthentication / CancelAuthentication).
+
+    2026-12-01: it was a PolkitAgent.Listener subclass, whose async virtual
+    method hands Python a C callback to call when done; PyGObject passed it on
+    broken, and pramana crashed (SIGSEGV) at every yes, before polkit heard it:
+    no admin prompt ever went through. Speaking the D-Bus interface directly
+    leaves no C callback to carry: the answer is the method call's reply.
+    PolkitAgent.Session still checks the password."""
 
     def __init__(self, app):
-        super().__init__()
         self.app = app
+        self.cancels = {}   # cookie -> how to cancel that request
 
-    def do_initiate_authentication(self, action_id, message, icon_name, details, cookie, identities,
-                                   cancellable, callback, user_data):
-        task = Gio.Task.new(self, cancellable, callback, user_data)
-        info = {k: details.lookup(k) for k in details.get_keys()} if details else {}
+    def export(self, bus):
+        node = Gio.DBusNodeInfo.new_for_xml(AGENT_XML)
+        return bus.register_object(OBJECT_PATH, node.interfaces[0], self.on_call, None, None)
+
+    def on_call(self, _bus, _sender, _path, _iface, method, params, invocation):
+        if method == "BeginAuthentication":
+            action_id, message, icon_name, details, cookie, idents = params.unpack()
+            identities = [i for i in (identity_of(k, p) for k, p in idents) if i is not None]
+
+            def reply(ok, why=""):
+                self.cancels.pop(cookie, None)
+                if ok:
+                    invocation.return_value(None)
+                else:
+                    invocation.return_dbus_error("org.freedesktop.PolicyKit1.Error.Cancelled", why or "Cancelled")
+            self.begin(action_id, message, icon_name, details, cookie, identities, reply)
+        elif method == "CancelAuthentication":
+            (cookie,) = params.unpack()
+            cancel = self.cancels.pop(cookie, None)
+            if cancel:
+                GLib.idle_add(lambda: (cancel(), False)[1])
+            invocation.return_value(None)
+        else:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+    def begin(self, action_id, message, icon_name, details, cookie, identities, reply):
+        info = dict(details or {})
         log.info("request %s from %s", action_id, info.get("program") or info.get("polkit.caller-pid") or "?")
         # You first, when you're one of the identities polkit accepts.
         me = os.getuid()
@@ -308,15 +358,21 @@ class Agent(PolkitAgent.Listener):
             if state["done"]:
                 return
             state["done"] = True
-            if state["win"] is not None:
-                state["win"].done("completed" if ok else "denied")
-                state["win"].on_cancel = None
-                state["win"].destroy()
-            if ok:
-                task.return_boolean(True)
-            else:
-                task.return_error(GLib.Error.new_literal(Gio.io_error_quark(), why or "Cancelled",
-                                                         Gio.IOErrorEnum.CANCELLED))
+            # polkit first: whatever happens to the window after, the answer is given.
+            reply(ok, why)
+            win = state["win"]
+            if win is not None:
+                win.done("completed" if ok else "denied")
+                win.on_cancel = None
+
+                # Destroyed from the main loop, not inside polkit's own signal
+                # (2026-12-01: pramana crashed right after "granted", before
+                # polkit heard the yes); the session goes only then too.
+                def tidy():
+                    win.destroy()
+                    state["session"] = None
+                    return False
+                GLib.idle_add(tidy)
 
         def on_password(identity, password):
             session = PolkitAgent.Session.new(identity, cookie)
@@ -326,7 +382,8 @@ class Agent(PolkitAgent.Listener):
                 session.response(password)
 
             def completed(_s, gained):
-                state["session"] = None
+                # (The session isn't let go here, inside its own signal: that
+                # freed it while polkit was still using it.)
                 if gained:
                     log.info("granted %s", action_id)
                     finish(True)
@@ -344,8 +401,8 @@ class Agent(PolkitAgent.Listener):
             log.info("cancelled %s", action_id)
             finish(False, "The user cancelled")
 
-        if cancellable is not None:   # polkit gave up (the app went away)
-            cancellable.connect(lambda *_: GLib.idle_add(lambda: (finish(False, "Cancelled by polkit"), False)[1]))
+        # polkit gives up (the app went away): CancelAuthentication with this cookie.
+        self.cancels[cookie] = lambda: finish(False, "Cancelled by polkit")
 
         win = PromptWindow(self.app, self.app.theme, message, action_id, info, identities, on_password, on_cancel)
         state["win"] = win
@@ -356,9 +413,6 @@ class Agent(PolkitAgent.Listener):
              "reason": message or "", "commands": [{"cmd": what, "why": action_id}]},
             lambda answer: GLib.idle_add(win.remote_answer, answer))
         win.present()
-
-    def do_initiate_authentication_finish(self, result):
-        return result.propagate_boolean()
 
 
 def session_subject():
@@ -389,6 +443,8 @@ class App(Adw.Application):
         self.theme = THEME.FALLBACK
         self.agent = None
         self.handle = None
+        self.bus = None
+        self.authority = None
         self.connect("activate", self.on_activate)
 
     def on_activate(self, _app):
@@ -409,7 +465,16 @@ class App(Adw.Application):
             return
         self.agent = Agent(self)
         try:
-            self.handle = PolkitAgent.register_listener(self.agent, session_subject(), OBJECT_PATH)
+            # The object first, on the same system bus connection polkit's
+            # Authority uses (GDBus shares it): polkitd calls us there.
+            # Both kept for as long as pramana runs: GLib holds the shared bus
+            # connection weakly, and dropping the last reference closes it (and
+            # polkit forgets the agent: "No authentication agent found").
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            self.handle = self.agent.export(self.bus)
+            locale = os.environ.get("LANG") or "C.UTF-8"
+            self.authority = Polkit.Authority.get_sync(None)
+            self.authority.register_authentication_agent_sync(session_subject(), locale, OBJECT_PATH, None)
         except GLib.Error as e:
             # Another agent already serves this session (a desktop's own): step aside.
             log.error("can't register as the session's polkit agent: %s", e.message)

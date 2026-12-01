@@ -4,6 +4,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `VERSION` in `lib/agent.py`.
 
 ## Unreleased
 
+- Fixed: **no admin prompt ever went through.** At every yes (typed here or answered on the phone) pramana crashed (SIGSEGV) before polkit heard it, and the app was told "Not authorized". The agent was a PolkitAgent.Listener subclass, whose async virtual method hands Python a C callback that PyGObject passed on broken. pramana now speaks polkit's own D-Bus agent interface (BeginAuthentication / CancelAuthentication): the answer is the method call's reply, with no callback to carry. It keeps its system bus connection for as long as it runs (GLib holds it weakly). Tested end to end with `pkexec true`, approved on the phone.
+- The phone module (lib/remote.py, the same as dvarapala's): if ekatva restarts while a request is unanswered, the line is made again and the request offered anew, so the phone can still answer it.
 - Website: pranali joins the family list in the footer; the site builder passes ruff.
 - The website, closer to Vayu's own: the tool's screenshot blurred behind the page, a centred hero with the logo and the verse, the page you're on as the white pill, glass "On this page" and footer panels, releases as cards. No glow behind the logo, no coloured line beside the verse.
 - **Spatial look**: the password window's buttons, mode and badges are pills, its cards rounder; without varna, Vayu's Spatial colours.

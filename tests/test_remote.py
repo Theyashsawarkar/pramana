@@ -20,11 +20,11 @@ def answer(**kw):
 class ParseAnswer(unittest.TestCase):
     def test_approval_with_password_and_commands(self):
         self.assertEqual(remote.parse_answer(answer(approve=True, allow=[1, 0, 1], password="pw"), 3),
-                         {"approve": True, "allow": [0, 1], "password": "pw"})
+                         {"approve": True, "allow": [0, 1], "password": "pw", "secrets": []})
 
     def test_denial_carries_nothing(self):
         self.assertEqual(remote.parse_answer(answer(approve=False, allow=[0], password="pw"), 2),
-                         {"approve": False, "allow": [], "password": None})
+                         {"approve": False, "allow": [], "password": None, "secrets": []})
 
     def test_rejects_malformed(self):
         for bad in ["not json", json.dumps([1]), json.dumps({"t": "other", "approve": True}),
@@ -50,6 +50,51 @@ class Bridge(unittest.TestCase):
         self.assertFalse(r.connected)
         r.send({"t": "done"})  # harmless
         r.close()
+
+    def test_offered_again_when_ekatva_comes_back(self):
+        """ekatva restarts while the request waits: the line is made again and
+        the request offered anew; the phone's answer still arrives. Once
+        answered, it isn't offered again."""
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "s.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(4)
+        got, answers = [], []
+
+        def first():
+            conn, _ = srv.accept()
+            got.append(json.loads(conn.makefile("rb").readline()))
+            conn.close()           # ekatva went away
+
+        threading.Thread(target=first, daemon=True).start()
+        old_retry = remote.Remote.RETRY
+        remote.Remote.RETRY = 0.05
+        try:
+            r = remote.Remote.start({"id": "r", "via": "anumati", "requester": "claude", "reason": "x",
+                                     "commands": [{"cmd": "id", "why": "who"}]}, answers.append, path=path)
+            # Back: it's offered again, and the answer from there arrives.
+            conn, _ = srv.accept()
+            f = conn.makefile("rwb")
+            got.append(json.loads(f.readline()))
+            f.write((answer(approve=False, allow=[]) + "\n").encode())
+            f.flush()
+            for _ in range(100):
+                if answers:
+                    break
+                time.sleep(0.02)
+            self.assertEqual([g["t"] for g in got], ["request", "request"])
+            self.assertEqual(answers, [{"approve": False, "allow": [], "password": None, "secrets": []}])
+            # Answered and ended: gone, and never offered again.
+            r.send({"t": "done", "status": "denied"})
+            conn.close()
+            srv.settimeout(0.4)
+            with self.assertRaises(socket.timeout):
+                srv.accept()
+            r.close()
+        finally:
+            remote.Remote.RETRY = old_retry
+            srv.close()
 
     def test_round_trip_with_a_fake_ekatva(self):
         d = tempfile.mkdtemp()
@@ -78,7 +123,7 @@ class Bridge(unittest.TestCase):
             if answers:
                 break
             time.sleep(0.01)
-        self.assertEqual(answers, [{"approve": True, "allow": [0], "password": "hunter2"}])
+        self.assertEqual(answers, [{"approve": True, "allow": [0], "password": "hunter2", "secrets": []}])
         r.send({"t": "done", "status": "completed"})
         t.join(2)
         self.assertEqual(got[0]["t"], "request")
