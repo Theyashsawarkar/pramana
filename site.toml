@@ -9,3 +9,22 @@ logo = "assets/logo.svg"
 shloka = "तस्माच्छास्त्रं प्रमाणं ते कार्याकार्यव्यवस्थितौ ।\nज्ञात्वा शास्त्रविधानोक्तं कर्म कर्तुमिहार्हसि ॥"
 shloka_meaning = "So let scripture be your authority for what should and should not be done; know what it prescribes, then act."
 shloka_source = "Bhagavad Gītā 16.24"
+
+# the home page (scripts/build-site.py): the pitch and three ideas
+lead = "Your password prompts, in your desktop's look."
+more = "Apps ask for admin rights through polkit: mounting a drive, changing the time zone, pkexec. GNOME and KDE bring a prompt for that; sway and other compositors don't. pramana is that prompt: it says who's asking, sends your password to polkit only, and looks like the rest of your desktop."
+
+[[ideas]]
+title = "Says who's asking"
+text = "The app, and what it wants to do."
+icon = "eye"
+
+[[ideas]]
+title = "Your password goes to polkit only"
+text = "It goes to polkit and nowhere else."
+icon = "shield"
+
+[[ideas]]
+title = "Answer from your phone"
+text = "Approve on the laptop or on your phone."
+icon = "phone"
