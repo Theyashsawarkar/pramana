@@ -29,7 +29,8 @@ document.documentElement.classList.add("js");setTimeout(function(){document.docu
       <p class="more">Apps ask for admin rights through polkit: mounting a drive, changing the time zone, pkexec. GNOME and KDE bring a prompt for that; sway and other compositors don't. pramana is that prompt: it says who's asking, sends your password to polkit only, and looks like the rest of your desktop.</p>
       <div class="cta"><a class="btn primary" href="#install">Install pramana</a><a class="btn" href="#features">See what it does</a></div>
     </div>
-    <figure class="video still" id="tour"><img src="assets/screenshots/window.png" alt="pramana: Your system&#x27;s password prompts, in your desktop&#x27;s look." loading="eager"></figure>
+    <figure class="video" id="tour" aria-label="A tour of pramana"></figure>
+    <script type="application/json" id="tour-data">{"len": 28, "webm": "assets/tour/tour.webm", "mp4": "assets/tour/tour.mp4", "poster": "assets/tour/poster.webp", "label": "A 28 second tour of pramana: admin rights, asked plainly, your password goes to polkit, cancel, and nothing changes", "chapters": [{"t": 0, "name": "pramana", "keys": []}, {"t": 11.8, "name": "Admin rights, asked plainly", "keys": []}, {"t": 15.0, "name": "Your password goes to polkit", "keys": []}, {"t": 19.4, "name": "Cancel, and nothing changes", "keys": ["Esc"]}, {"t": 23.4, "name": "Install", "keys": []}]}</script>
   </div>
 </header>
 

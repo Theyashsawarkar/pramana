@@ -28,3 +28,33 @@ icon = "shield"
 title = "Answer from your phone"
 text = "Approve on the laptop or on your phone."
 icon = "phone"
+
+# the tour on the home page (made by ~/dotfiles/tour: make.sh pramana /home/yash/.cache/vayu-tours/wt-pub/pramana); times in seconds
+[tour]
+len = 28
+label = "A 28 second tour of pramana: admin rights, asked plainly, your password goes to polkit, cancel, and nothing changes"
+
+[[tour.chapters]]
+t = 0
+name = "pramana"
+keys = []
+
+[[tour.chapters]]
+t = 11.8
+name = "Admin rights, asked plainly"
+keys = []
+
+[[tour.chapters]]
+t = 15.0
+name = "Your password goes to polkit"
+keys = []
+
+[[tour.chapters]]
+t = 19.4
+name = "Cancel, and nothing changes"
+keys = ["Esc"]
+
+[[tour.chapters]]
+t = 23.4
+name = "Install"
+keys = []
